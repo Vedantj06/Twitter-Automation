@@ -97,16 +97,48 @@ class AnalyticsData(BaseModel):
     sentiment_distribution: Dict[str, int]
 
 # Twitter OAuth 1.0a Helper Functions
+def percent_encode(string):
+    """Percent encode string according to OAuth 1.0a spec"""
+    if string is None:
+        return ""
+    # Convert to string if not already
+    string = str(string)
+    # Encode using quote_plus and then replace + with %20 and fix other chars
+    encoded = ""
+    for char in string:
+        if char in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~":
+            encoded += char
+        else:
+            encoded += "%" + format(ord(char), '02X')
+    return encoded
+
 def generate_signature(method: str, url: str, params: dict, consumer_secret: str, token_secret: str = ""):
-    """Generate OAuth 1.0a signature"""
-    # Normalize parameters
-    normalized_params = "&".join([f"{k}={v}" for k, v in sorted(params.items())])
+    """Generate OAuth 1.0a signature with proper percent encoding"""
+    # Percent encode all parameters
+    encoded_params = {}
+    for key, value in params.items():
+        encoded_key = percent_encode(key)
+        encoded_value = percent_encode(value)
+        encoded_params[encoded_key] = encoded_value
+    
+    # Sort parameters by key
+    sorted_params = sorted(encoded_params.items())
+    
+    # Create parameter string
+    param_string = "&".join([f"{k}={v}" for k, v in sorted_params])
+    
+    # Percent encode the components
+    encoded_method = percent_encode(method.upper())
+    encoded_url = percent_encode(url)
+    encoded_param_string = percent_encode(param_string)
     
     # Create signature base string
-    signature_base = f"{method.upper()}&{url.replace(':', '%3A').replace('/', '%2F')}&{normalized_params.replace('&', '%26').replace('=', '%3D')}"
+    signature_base = f"{encoded_method}&{encoded_url}&{encoded_param_string}"
     
     # Create signing key
-    signing_key = f"{consumer_secret}&{token_secret}"
+    encoded_consumer_secret = percent_encode(consumer_secret)
+    encoded_token_secret = percent_encode(token_secret)
+    signing_key = f"{encoded_consumer_secret}&{encoded_token_secret}"
     
     # Generate signature
     signature = base64.b64encode(
