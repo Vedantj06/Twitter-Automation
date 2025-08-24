@@ -299,12 +299,18 @@ async def request_twitter_token():
     """Step 1: Get request token from Twitter"""
     try:
         url = "https://api.twitter.com/oauth/request_token"
-        response = await make_twitter_request(url, "POST", {"oauth_callback": "oob"})
+        data = {"oauth_callback": "oob"}  # Out-of-band for PIN-based auth
+        response = await make_twitter_request(url, "POST", data)
         
-        if 'oauth_token' in response:
-            return {"oauth_token": response['oauth_token'], "oauth_token_secret": response['oauth_token_secret']}
+        if 'oauth_token' in response and 'oauth_token_secret' in response:
+            return {
+                "oauth_token": response['oauth_token'],
+                "oauth_token_secret": response['oauth_token_secret']
+            }
         else:
-            raise HTTPException(status_code=400, detail="Failed to get request token")
+            raise HTTPException(status_code=400, detail="Failed to get request token from Twitter")
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Twitter authentication error: {str(e)}")
 
@@ -320,11 +326,10 @@ async def get_twitter_access_token(oauth_token: str, oauth_verifier: str):
     try:
         url = "https://api.twitter.com/oauth/access_token"
         data = {
-            "oauth_token": oauth_token,
             "oauth_verifier": oauth_verifier
         }
         
-        response = await make_twitter_request(url, "POST", data)
+        response = await make_twitter_request(url, "POST", data, oauth_token, "")
         
         if 'oauth_token' in response and 'oauth_token_secret' in response:
             # Store user authentication
@@ -347,7 +352,9 @@ async def get_twitter_access_token(oauth_token: str, oauth_verifier: str):
                 }
             }
         else:
-            raise HTTPException(status_code=400, detail="Failed to get access token")
+            raise HTTPException(status_code=400, detail="Failed to get access token from Twitter")
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Access token error: {str(e)}")
 
