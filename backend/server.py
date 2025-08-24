@@ -164,9 +164,9 @@ async def make_twitter_request(url: str, method: str = "GET", data: dict = None,
     if auth_token:
         oauth_params['oauth_token'] = auth_token
     
-    # Combine with request data
-    all_params = {**oauth_params}
-    if data:
+    # Combine with request data for signature generation
+    all_params = oauth_params.copy()
+    if data and method.upper() == "POST":
         all_params.update(data)
     
     # Generate signature
@@ -174,7 +174,13 @@ async def make_twitter_request(url: str, method: str = "GET", data: dict = None,
     oauth_params['oauth_signature'] = signature
     
     # Create authorization header
-    auth_header = 'OAuth ' + ', '.join([f'{k}="{v}"' for k, v in oauth_params.items()])
+    auth_header_parts = []
+    for key, value in oauth_params.items():
+        encoded_key = percent_encode(key)
+        encoded_value = percent_encode(value)
+        auth_header_parts.append(f'{encoded_key}="{encoded_value}"')
+    
+    auth_header = 'OAuth ' + ', '.join(auth_header_parts)
     
     headers = {
         'Authorization': auth_header,
@@ -182,12 +188,39 @@ async def make_twitter_request(url: str, method: str = "GET", data: dict = None,
     }
     
     async with aiohttp.ClientSession() as session:
-        if method.upper() == "POST":
-            async with session.post(url, data=urlencode(data) if data else None, headers=headers) as response:
-                return await response.json()
-        else:
-            async with session.get(url, headers=headers) as response:
-                return await response.json()
+        try:
+            if method.upper() == "POST":
+                form_data = ""
+                if data:
+                    form_data = "&".join([f"{percent_encode(k)}={percent_encode(v)}" for k, v in data.items()])
+                
+                async with session.post(url, data=form_data, headers=headers) as response:
+                    response_text = await response.text()
+                    if response.status == 200:
+                        # Try to parse as JSON, but handle plain text responses
+                        try:
+                            return json.loads(response_text)
+                        except json.JSONDecodeError:
+                            # Parse query string response (like request_token response)
+                            parsed = {}
+                            for pair in response_text.split('&'):
+                                if '=' in pair:
+                                    key, value = pair.split('=', 1)
+                                    parsed[key] = value
+                            return parsed
+                    else:
+                        raise HTTPException(status_code=response.status, detail=f"Twitter API error: {response_text}")
+            else:
+                async with session.get(url, headers=headers) as response:
+                    response_text = await response.text()
+                    if response.status == 200:
+                        return json.loads(response_text)
+                    else:
+                        raise HTTPException(status_code=response.status, detail=f"Twitter API error: {response_text}")
+        except aiohttp.ClientError as e:
+            raise HTTPException(status_code=500, detail=f"Network error: {str(e)}")
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"Request error: {str(e)}")
 
 # Content filtering function
 def filter_abusive_content(text: str) -> tuple[str, bool]:
